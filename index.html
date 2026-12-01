@@ -851,6 +851,11 @@ svg .a { fill: var(--ca); stroke: none; }
 .ic-tile > span:last-child { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 #m-icpick .ic-gh[hidden], #m-icpick .ic-tiles[hidden], .ic-tile[hidden] { display: none; }
 #m-icpick .ic-gh { margin-top: 12px; }
+label.chk, .modal label.chk { display: flex !important; flex-direction: row; gap: 10px; align-items: flex-start; margin-top: 12px; font-size: 14px; cursor: pointer; }
+.chk input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
+.chk span { display: flex; flex-direction: column; gap: 2px; }
+.chk small { font-size: 12px; }
+.nb-tag { color: var(--accent); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -1350,7 +1355,7 @@ function showTipAt(el, cx, cy) {
   tip.style.left = Math.max(8, x) + "px"; tip.style.top = y + "px";
 }
 document.addEventListener("scroll", hideTip, { capture: true, passive: true });
-const walletName = id => walletById(id)?.name || "(Ví đã xóa)";
+const walletName = id => !id ? "Không ghi vào ví" : walletById(id)?.name || "(Ví đã xóa)";
 const monthTx = key => (S.months[key] || []);
 const allTx = () => Object.values(S.months).flat();
 
@@ -1376,9 +1381,12 @@ function walletBalances() {
   });
   return bal;
 }
-function spendByCat(keys) {
+/* Khoản chi đánh dấu "Không tính vào ngân sách" (tiền nhà, khoản cố định…) */
+const offBudget = (key) => monthTx(key).filter(t => t.type === "expense" && t.noBudget);
+const budgetExp = key => totals(key).exp - offBudget(key).reduce((a, t) => a + t.amount, 0);
+function spendByCat(keys, forBudget) {
   const m = {};
-  keys.forEach(k => { monthTx(k).forEach(t => { if (t.type === "expense") m[t.catId] = (m[t.catId] || 0) + t.amount; }); const li = loanInterestIn(k).exp; if (li) m._loanint = (m._loanint || 0) + li; });
+  keys.forEach(k => { monthTx(k).forEach(t => { if (t.type === "expense" && !(forBudget && t.noBudget)) m[t.catId] = (m[t.catId] || 0) + t.amount; }); const li = loanInterestIn(k).exp; if (li) m._loanint = (m._loanint || 0) + li; });
   return m;
 }
 function incomeByCat(keys) {
@@ -1839,6 +1847,7 @@ function runRecurring(force) {
       const id = recTxId(r, d), m = d.slice(0, 7);
       if (skip.has(d) || (S.months[m] || []).some(x => x.id === id)) return;
       const rec = { id, type: r.type, amount: r.amount, walletId: r.walletId, date: d, note: r.note || "", createdAt: Date.now(), rec: r.id };
+      if (r.noBudget) rec.noBudget = true;
       if (r.type === "transfer") rec.toWalletId = r.toWalletId; else rec.catId = r.catId;
       (S.months[m] = S.months[m] || []).push(rec); touched.add(m); n++;
     });
@@ -1938,7 +1947,7 @@ function budCats(key) { return Object.entries(budOf(key).cats).filter(([id, v]) 
 function budPrevKey(key) { for (let i = 1; i <= 24; i++) { const k = shiftMonth(key, -i); const b = budOf(k); if (b.total || budCats(k).length) return k; } return null; }
 function budgetInfo(key) {
   const limit = budOf(key).total;
-  const spent = totals(key).exp;
+  const spent = budgetExp(key), outside = offBudget(key).reduce((a, t) => a + t.amount, 0);
   const cur = todayStr().slice(0, 7);
   const [y, m] = key.split("-").map(Number), nd = new Date(y, m, 0).getDate();
   const day = key === cur ? +todayStr().slice(8) : key < cur ? nd : 0;
@@ -1946,7 +1955,7 @@ function budgetInfo(key) {
   const left = limit - spent;
   // Dự báo: chi theo tốc độ hiện tại đến cuối tháng
   const forecast = key === cur && day >= 3 ? Math.round(spent / day * nd) : key < cur ? spent : 0;
-  return { limit, spent, left, daysLeft, nd, day, forecast, perDay: daysLeft && left > 0 ? left / daysLeft : 0, perDayPlan: limit ? limit / nd : 0 };
+  return { limit, spent, outside, left, daysLeft, nd, day, forecast, perDay: daysLeft && left > 0 ? left / daysLeft : 0, perDayPlan: limit ? limit / nd : 0 };
 }
 function avgSpend(n) { let s = 0, c = 0; for (let i = 1; i <= n; i++) { const e = totals(shiftMonth(todayStr().slice(0, 7), -i)).exp; if (e) { s += e; c++; } } return c ? Math.round(s / c / 100000) * 100000 : 0; }
 function budgetRing(b) {
@@ -2001,11 +2010,11 @@ function budgetSummary(key, compact) {
   return `<div class="bsum">${budgetRing(b)}<div class="bsum-t">
     <div class="hint">${over ? "Đã vượt" : "Còn được chi"}</div><div class="bsum-v ${over ? "neg-bal" : ""}">${fmt(Math.abs(b.left))}</div>
     <span class="pill ${st}">${sub}</span>
-    <div class="hint" style="margin-top:6px">Đã chi ${fmt(b.spent)} / ${fmt(b.limit)}</div>${fc}</div></div>
+    <div class="hint" style="margin-top:6px">Đã chi ${fmt(b.spent)} / ${fmt(b.limit)}</div>${b.outside ? `<div class="hint" style="margin-top:2px">Không tính ${fmt(b.outside)} chi ngoài ngân sách</div>` : ""}${fc}</div></div>
     ${compact && !isMobile() ? trackedRows(key, 3) : ""}`;
 }
 function trackedRows(key, max) {
-  const sp = spendByCat([key]);
+  const sp = spendByCat([key], true);
   const rows = budCats(key).map(([id, lim]) => ({ id, lim, sp: sp[id] || 0 })).sort((a, b) => b.sp / b.lim - a.sp / a.lim);
   return rows.slice(0, max || 99).map(r => { const [st, txt] = statusOf(r.sp, r.lim); return `<div class="trk"><div class="trk-h">${catBadge(r.id, "sm")}<span class="nm">${esc(catName(r.id))}</span><span class="pill ${st}">${txt}</span>${max ? "" : `<button type="button" class="icon-btn" data-act="trk-edit" data-id="${esc(r.id)}" aria-label="Sửa hạn mức" title="Sửa">✎</button><button type="button" class="icon-btn" data-act="trk-del" data-id="${esc(r.id)}" aria-label="Xóa" title="Xóa">✕</button>`}</div><div class="track"><div class="fill ${st}" style="width:${Math.min(100, r.sp / r.lim * 100)}%"></div></div><div class="hint">${fmt(r.sp)} / ${fmt(r.lim)}</div></div>`; }).join("");
 }
@@ -2013,7 +2022,7 @@ function trackedRows(key, max) {
 function budCompareHtml() {
   const cur = todayStr().slice(0, 7);
   const keys = Array.from({ length: 6 }, (_, i) => shiftMonth(S.month, i - 4)); // 4 tháng trước, tháng đang xem, tháng sau
-  const data = keys.map(k => ({ k, lim: budOf(k).total, sp: k > cur ? 0 : totals(k).exp })).filter(d => d.lim || d.sp || d.k === S.month);
+  const data = keys.map(k => ({ k, lim: budOf(k).total, sp: k > cur ? 0 : budgetExp(k) })).filter(d => d.lim || d.sp || d.k === S.month);
   const max = Math.max(1, ...data.map(d => Math.max(d.lim, d.sp)));
   const rows = data.map(d => {
     const st = !d.lim ? "" : d.sp > d.lim ? "crit" : d.sp / d.lim >= 0.8 ? "warn" : "good";
@@ -2043,7 +2052,7 @@ function budWeeksHtml(key) {
   const b = budgetInfo(key);
   const [y, m] = key.split("-").map(Number), nd = b.nd;
   const byDay = new Array(nd + 1).fill(0);
-  monthTx(key).forEach(t => { if (t.type === "expense") byDay[+t.date.slice(8)] += t.amount; });
+  monthTx(key).forEach(t => { if (t.type === "expense" && !t.noBudget) byDay[+t.date.slice(8)] += t.amount; });
   const weeks = []; for (let s = 1; s <= nd; s += 7) { const e = Math.min(nd, s + 6); let sp = 0; for (let d = s; d <= e; d++) sp += byDay[d]; weeks.push({ s, e, sp, lim: b.limit ? b.limit / nd * (e - s + 1) : 0 }); }
   const max = Math.max(1, ...weeks.map(w => Math.max(w.sp, w.lim)));
   const today = key === todayStr().slice(0, 7) ? +todayStr().slice(8) : key < todayStr().slice(0, 7) ? 99 : 0;
@@ -2903,7 +2912,7 @@ const VIEW_COLORS = { "quet-anh": 5, "tong-quan": 1, "giao-dich": 3, "ngan-sach"
 function menuStat(k) {
   if (!S.settings) return "";
   const mk = todayStr().slice(0, 7);
-  if (k === "tong-quan") { const b = Object.values(walletBalances()).reduce((a, x) => a + x, 0); return "Số dư " + fmtShort(b); }
+  if (k === "tong-quan") { const wb = walletBalances(), b = S.settings.wallets.reduce((a, w) => a + (wb[w.id] || 0), 0); return "Số dư " + fmtShort(b); }
   if (k === "giao-dich") return monthTx(mk).length + " giao dịch tháng này";
   if (k === "ngan-sach") { const b = budgetInfo(S.month); return b.limit ? (b.left >= 0 ? "Còn " : "Vượt ") + fmt(Math.abs(b.left)) : "Chưa đặt tháng này"; }
   if (k === "tiet-kiem") { const t = funds().reduce((a, f) => a + fundBal(f), 0); return funds().length ? funds().length + " quỹ · " + fmtShort(t) : "Tạo quỹ đầu tiên"; }
@@ -2968,6 +2977,7 @@ function txRow(t) {
     badge = t.catId === "_loanint" ? iconSvg("trend") : iconSvg(catIcon(t.catId));
   }
   if (t.note) sub = esc(t.note) + " · " + esc(sub); else sub = esc(sub);
+  if (t.noBudget) sub += ' · <span class="nb-tag">Ngoài ngân sách</span>';
   return `<button type="button" class="tx" data-act="edit-tx" data-id="${esc(t.id)}" data-m="${t.date.slice(0, 7)}">
     <span class="badge ${bcls}" ${bstyle} aria-hidden="true">${badge}</span>
     <span style="min-width:0"><div class="t1">${esc(title)}</div><div class="t2">${sub}</div></span>
@@ -3035,7 +3045,7 @@ function dayAllowance(key) {
   const t = totals(key), lim = budOf(key).total, src = lim ? "ngân sách" : "thu nhập";
   const base = lim || t.inc;
   if (!base) return null;
-  const left = base - t.exp;
+  const left = base - (lim ? budgetExp(key) : t.exp);
   const days = key === cur ? nd - +todayStr().slice(8) + 1 : key > cur ? nd : 0;
   return { left, days, src, per: days && left > 0 ? Math.floor(left / days / 1000) * 1000 : 0 };
 }
@@ -3074,7 +3084,7 @@ function dailyChart(key) {
 function viewOverview() {
   const t = totals(S.month), prev = totals(shiftMonth(S.month, -1));
   const bal = walletBalances();
-  const totalBal = Object.values(bal).reduce((a, b) => a + b, 0);
+  const totalBal = S.settings.wallets.reduce((a, w) => a + (bal[w.id] || 0), 0);
   let cmp = "";
   if (prev.exp > 0) { const d = (t.exp - prev.exp) / prev.exp * 100; cmp = `${d >= 0 ? "▲" : "▼"} ${Math.abs(d).toFixed(0)}% so tháng trước`; }
   else cmp = "Chưa có tháng trước";
@@ -3495,7 +3505,8 @@ function drawTx() {
     <div id="m-icpick"><input class="field" id="m-icq" type="search" placeholder="Tìm, ví dụ: xăng, nước uống, học phí…" autocomplete="off">${iconTilesHtml(t.type, t.catId)}</div>`;
   const walletFields = t.type === "transfer"
     ? `<div class="row2"><div><label for="m-w">Từ ví</label><select class="field" id="m-w">${wOpts(t.walletId)}</select></div><div><label for="m-w2">Đến ví</label><select class="field" id="m-w2">${wOpts(t.toWalletId)}</select></div></div>`
-    : `<label for="m-w">${t.type === "income" ? "Nhận vào ví" : "Trả từ ví"}</label><select class="field" id="m-w">${wOpts(t.walletId)}</select>`;
+    : `<label for="m-w">${t.type === "income" ? "Nhận vào ví" : "Trả từ ví"}</label><select class="field" id="m-w">${wOpts(t.walletId)}<option value="" ${!t.walletId ? "selected" : ""}>Không ghi vào ví</option></select>
+      ${t.type === "expense" ? `<label class="chk"><input type="checkbox" id="m-nobud" ${t.noBudget ? "checked" : ""}><span>Không tính vào ngân sách tháng<small class="hint">Cho khoản cố định như tiền nhà, học phí: vẫn ghi là chi tiêu nhưng không làm vượt ngân sách.</small></span></label>` : ""}`;
   openModal(`<div class="mh"><h2>${t.isEdit ? "Sửa giao dịch" : "Thêm giao dịch"}</h2>${t.isEdit ? "" : `<button type="button" class="btn sm" data-act="scan-from-modal">${ICONS["quet-anh"]}Quét ảnh</button>`}</div>
     <div class="seg" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr)">${seg("expense", "Chi tiêu")}${seg("income", "Thu nhập")}${seg("transfer", "Chuyển khoản")}</div>
     <label for="m-amt">Số tiền</label><input class="amount-in" id="m-amt" inputmode="numeric" autocomplete="off" placeholder="0" value="${t.amount ? fmtNum(t.amount) : ""}">
@@ -3523,6 +3534,7 @@ function drawTx() {
     $("#m-icpick").querySelectorAll(".ic-tile").forEach(b => b.onclick = () => {
       const c = b.dataset.cat ? catById(b.dataset.cat) : catForIcon(t.type, b.dataset.micon);
       t.catId = c.id; if (!b.dataset.cat) b.dataset.cat = c.id;
+      const nbx = $("#m-nobud"); if (nbx && !t.isEdit) { const last = allTx().filter(x => x.catId === c.id && x.type === "expense").sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0]; nbx.checked = !!(last && last.noBudget); }
       $("#m-icpick").querySelectorAll(".ic-tile").forEach(x => x.setAttribute("aria-pressed", x === b));
       $("#m-catname").textContent = "· " + c.name;
     });
@@ -3535,6 +3547,7 @@ function collect() {
   if (!M) return;
   const a = $("#m-amt"); if (a) M.amount = parseAmount(a.value);
   const w = $("#m-w"); if (w) M.walletId = w.value;
+  const nb = $("#m-nobud"); if (nb) M.noBudget = nb.checked;
   const w2 = $("#m-w2"); if (w2) M.toWalletId = w2.value;
   const d = $("#m-date"); if (d) M.date = d.value;
   const n = $("#m-note"); if (n) M.note = n.value.trim();
@@ -3550,11 +3563,13 @@ function save(again) {
   let rule = null;
   if (!t.isEdit && t.repeat) {
     rule = { id: newId(), type: t.type, amount: t.amount, walletId: t.walletId, note: t.note || "", freq: t.repeat, start: t.date, skip: [] };
+    if (t.type === "expense" && t.noBudget) rule.noBudget = true;
     if (t.type === "transfer") rule.toWalletId = t.toWalletId; else rule.catId = t.catId;
     recs().push(rule); saveSettings();
   }
   const rec = { id: rule ? recTxId(rule, t.date) : t.id || newId(), type: t.type, amount: t.amount, walletId: t.walletId, date: t.date, note: t.note || "", createdAt: t.createdAt || Date.now() };
   if (t.type === "transfer") rec.toWalletId = t.toWalletId; else rec.catId = t.catId;
+  if (t.type === "expense" && t.noBudget) rec.noBudget = true;
   if (rule) rec.rec = rule.id; else if (t.rec) rec.rec = t.rec;
   const newM = rec.date.slice(0, 7), oldM = t.origMonth, isEdit = t.isEdit;
   if (isEdit) {
