@@ -3505,7 +3505,7 @@ function drawTx() {
     <div id="m-icpick"><input class="field" id="m-icq" type="search" placeholder="Tìm, ví dụ: xăng, nước uống, học phí…" autocomplete="off">${iconTilesHtml(t.type, t.catId)}</div>`;
   const walletFields = t.type === "transfer"
     ? `<div class="row2"><div><label for="m-w">Từ ví</label><select class="field" id="m-w">${wOpts(t.walletId)}</select></div><div><label for="m-w2">Đến ví</label><select class="field" id="m-w2">${wOpts(t.toWalletId)}</select></div></div>`
-    : `<label for="m-w">${t.type === "income" ? "Nhận vào ví" : "Trả từ ví"}</label><select class="field" id="m-w">${wOpts(t.walletId)}<option value="" ${!t.walletId ? "selected" : ""}>Không ghi vào ví</option></select>
+    : `<label for="m-w">${t.type === "income" ? "Nhận vào ví" : "Trả từ ví"}</label><select class="field" id="m-w">${wOpts(t.walletId)}${t.isEdit && !t.walletId ? `<option value="" selected>Không ghi vào ví</option>` : ""}</select>
       ${t.type === "expense" ? `<label class="chk"><input type="checkbox" id="m-nobud" ${t.noBudget ? "checked" : ""}><span>Không tính vào ngân sách tháng<small class="hint">Cho khoản cố định như tiền nhà, học phí: vẫn ghi là chi tiêu nhưng không làm vượt ngân sách.</small></span></label>` : ""}`;
   openModal(`<div class="mh"><h2>${t.isEdit ? "Sửa giao dịch" : "Thêm giao dịch"}</h2>${t.isEdit ? "" : `<button type="button" class="btn sm" data-act="scan-from-modal">${ICONS["quet-anh"]}Quét ảnh</button>`}</div>
     <div class="seg" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr)">${seg("expense", "Chi tiêu")}${seg("income", "Thu nhập")}${seg("transfer", "Chuyển khoản")}</div>
