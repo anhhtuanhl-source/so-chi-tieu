@@ -1382,11 +1382,14 @@ function walletBalances() {
   return bal;
 }
 /* Khoản chi đánh dấu "Không tính vào ngân sách" (tiền nhà, khoản cố định…) */
-const offBudget = (key) => monthTx(key).filter(t => t.type === "expense" && t.noBudget);
+// Khoản trả nợ gốc (danh mục Vay mượn / Trả nợ) luôn nằm ngoài ngân sách
+const isDebtCat = id => { const c = catById(id); return !!c && (catIcon(id) === "handshake" || /trả nợ|trả góp|vay|nợ gốc/i.test(c.name)); };
+const isOffBudget = t => t.type === "expense" && (t.noBudget || isDebtCat(t.catId));
+const offBudget = (key) => monthTx(key).filter(isOffBudget);
 const budgetExp = key => totals(key).exp - offBudget(key).reduce((a, t) => a + t.amount, 0);
 function spendByCat(keys, forBudget) {
   const m = {};
-  keys.forEach(k => { monthTx(k).forEach(t => { if (t.type === "expense" && !(forBudget && t.noBudget)) m[t.catId] = (m[t.catId] || 0) + t.amount; }); const li = loanInterestIn(k).exp; if (li) m._loanint = (m._loanint || 0) + li; });
+  keys.forEach(k => { monthTx(k).forEach(t => { if (t.type === "expense" && !(forBudget && isOffBudget(t))) m[t.catId] = (m[t.catId] || 0) + t.amount; }); const li = loanInterestIn(k).exp; if (li) m._loanint = (m._loanint || 0) + li; });
   return m;
 }
 function incomeByCat(keys) {
@@ -2052,7 +2055,7 @@ function budWeeksHtml(key) {
   const b = budgetInfo(key);
   const [y, m] = key.split("-").map(Number), nd = b.nd;
   const byDay = new Array(nd + 1).fill(0);
-  monthTx(key).forEach(t => { if (t.type === "expense" && !t.noBudget) byDay[+t.date.slice(8)] += t.amount; });
+  monthTx(key).forEach(t => { if (t.type === "expense" && !isOffBudget(t)) byDay[+t.date.slice(8)] += t.amount; });
   const weeks = []; for (let s = 1; s <= nd; s += 7) { const e = Math.min(nd, s + 6); let sp = 0; for (let d = s; d <= e; d++) sp += byDay[d]; weeks.push({ s, e, sp, lim: b.limit ? b.limit / nd * (e - s + 1) : 0 }); }
   const max = Math.max(1, ...weeks.map(w => Math.max(w.sp, w.lim)));
   const today = key === todayStr().slice(0, 7) ? +todayStr().slice(8) : key < todayStr().slice(0, 7) ? 99 : 0;
@@ -2977,7 +2980,7 @@ function txRow(t) {
     badge = t.catId === "_loanint" ? iconSvg("trend") : iconSvg(catIcon(t.catId));
   }
   if (t.note) sub = esc(t.note) + " · " + esc(sub); else sub = esc(sub);
-  if (t.noBudget) sub += ' · <span class="nb-tag">Ngoài ngân sách</span>';
+  if (isOffBudget(t)) sub += ' · <span class="nb-tag">Ngoài ngân sách</span>';
   return `<button type="button" class="tx" data-act="edit-tx" data-id="${esc(t.id)}" data-m="${t.date.slice(0, 7)}">
     <span class="badge ${bcls}" ${bstyle} aria-hidden="true">${badge}</span>
     <span style="min-width:0"><div class="t1">${esc(title)}</div><div class="t2">${sub}</div></span>
@@ -3506,7 +3509,7 @@ function drawTx() {
   const walletFields = t.type === "transfer"
     ? `<div class="row2"><div><label for="m-w">Từ ví</label><select class="field" id="m-w">${wOpts(t.walletId)}</select></div><div><label for="m-w2">Đến ví</label><select class="field" id="m-w2">${wOpts(t.toWalletId)}</select></div></div>`
     : `<label for="m-w">${t.type === "income" ? "Nhận vào ví" : "Trả từ ví"}</label><select class="field" id="m-w">${wOpts(t.walletId)}${t.isEdit && !t.walletId ? `<option value="" selected>Không ghi vào ví</option>` : ""}</select>
-      ${t.type === "expense" ? `<label class="chk"><input type="checkbox" id="m-nobud" ${t.noBudget ? "checked" : ""}><span>Không tính vào ngân sách tháng<small class="hint">Cho khoản cố định như tiền nhà, học phí: vẫn ghi là chi tiêu nhưng không làm vượt ngân sách.</small></span></label>` : ""}`;
+      ${t.type === "expense" ? `<label class="chk"><input type="checkbox" id="m-nobud" ${t.noBudget || isDebtCat(t.catId) ? "checked" : ""} ${isDebtCat(t.catId) ? "disabled" : ""}><span>Không tính vào ngân sách tháng<small class="hint">Cho khoản cố định như tiền nhà, học phí: vẫn ghi là chi tiêu nhưng không làm vượt ngân sách. Trả nợ gốc (danh mục Vay mượn) luôn nằm ngoài ngân sách.</small></span></label>` : ""}`;
   openModal(`<div class="mh"><h2>${t.isEdit ? "Sửa giao dịch" : "Thêm giao dịch"}</h2>${t.isEdit ? "" : `<button type="button" class="btn sm" data-act="scan-from-modal">${ICONS["quet-anh"]}Quét ảnh</button>`}</div>
     <div class="seg" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr)">${seg("expense", "Chi tiêu")}${seg("income", "Thu nhập")}${seg("transfer", "Chuyển khoản")}</div>
     <label for="m-amt">Số tiền</label><input class="amount-in" id="m-amt" inputmode="numeric" autocomplete="off" placeholder="0" value="${t.amount ? fmtNum(t.amount) : ""}">
@@ -3534,7 +3537,7 @@ function drawTx() {
     $("#m-icpick").querySelectorAll(".ic-tile").forEach(b => b.onclick = () => {
       const c = b.dataset.cat ? catById(b.dataset.cat) : catForIcon(t.type, b.dataset.micon);
       t.catId = c.id; if (!b.dataset.cat) b.dataset.cat = c.id;
-      const nbx = $("#m-nobud"); if (nbx && !t.isEdit) { const last = allTx().filter(x => x.catId === c.id && x.type === "expense").sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0]; nbx.checked = !!(last && last.noBudget); }
+      const nbx = $("#m-nobud"); if (nbx) { if (isDebtCat(c.id)) { nbx.checked = true; nbx.disabled = true; } else { nbx.disabled = false; if (!t.isEdit) { const last = allTx().filter(x => x.catId === c.id && x.type === "expense").sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0]; nbx.checked = !!(last && last.noBudget); } } }
       $("#m-icpick").querySelectorAll(".ic-tile").forEach(x => x.setAttribute("aria-pressed", x === b));
       $("#m-catname").textContent = "· " + c.name;
     });
