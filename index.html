@@ -1386,7 +1386,9 @@ function walletBalances() {
 const isDebtCat = id => { const c = catById(id); return !!c && (catIcon(id) === "handshake" || /trả nợ|trả góp|vay|nợ gốc/i.test(c.name)); };
 const isOffBudget = t => t.type === "expense" && (t.noBudget || isDebtCat(t.catId));
 const offBudget = (key) => monthTx(key).filter(isOffBudget);
-const budgetExp = key => totals(key).exp - offBudget(key).reduce((a, t) => a + t.amount, 0);
+// Tiền lãi trả nợ (qua ví) được đánh dấu "Không tính vào ngân sách tháng"
+const offBudgetLoan = key => { let x = 0; loans().forEach(l => { if (l.kind === "borrow") (l.payments || []).forEach(p => { if (p.walletId && p.interest > 0 && p.noBudget && p.date.slice(0, 7) === key) x += p.interest; }); }); return x; };
+const budgetExp = key => totals(key).exp - offBudget(key).reduce((a, t) => a + t.amount, 0) - offBudgetLoan(key);
 function spendByCat(keys, forBudget) {
   const m = {};
   keys.forEach(k => { monthTx(k).forEach(t => { if (t.type === "expense" && !(forBudget && isOffBudget(t))) m[t.catId] = (m[t.catId] || 0) + t.amount; }); const li = loanInterestIn(k).exp; if (li) m._loanint = (m._loanint || 0) + li; });
@@ -1950,7 +1952,7 @@ function budCats(key) { return Object.entries(budOf(key).cats).filter(([id, v]) 
 function budPrevKey(key) { for (let i = 1; i <= 24; i++) { const k = shiftMonth(key, -i); const b = budOf(k); if (b.total || budCats(k).length) return k; } return null; }
 function budgetInfo(key) {
   const limit = budOf(key).total;
-  const spent = budgetExp(key), outside = offBudget(key).reduce((a, t) => a + t.amount, 0);
+  const spent = budgetExp(key), outside = offBudget(key).reduce((a, t) => a + t.amount, 0) + offBudgetLoan(key);
   const cur = todayStr().slice(0, 7);
   const [y, m] = key.split("-").map(Number), nd = new Date(y, m, 0).getDate();
   const day = key === cur ? +todayStr().slice(8) : key < cur ? nd : 0;
@@ -2443,6 +2445,7 @@ function openLoanForm(l) {
       <div class="loan-preview" id="ln-prev"></div>
       <label>${b ? "Tiền nhận vào ví" : "Tiền lấy từ ví"}</label>
       <div class="chips scroll"><button type="button" class="chip" data-lw="" aria-pressed="${!LM.walletId}">Không ghi vào ví</button>${S.settings.wallets.map(w => `<button type="button" class="chip" data-lw="${esc(w.id)}" aria-pressed="${LM.walletId === w.id}">${esc(w.name)}</button>`).join("")}</div>
+      ${b ? `<label class="chk"><input type="checkbox" id="ln-nobud" ${LM.noBudget ? "checked" : ""}><span>Không tính vào ngân sách tháng<small class="hint">Tiền gốc trả nợ vốn đã không tính vào ngân sách. Tích ô này để tiền lãi của khoản vay cũng không làm vượt ngân sách.</small></span></label>` : ""}
       <label for="ln-note">Ghi chú</label><input class="field" id="ln-note" maxlength="140" value="${esc(LM.note || "")}" placeholder="Không bắt buộc">
       <div class="err" id="ln-err"></div>
       <div class="modal-actions"><span class="sp"></span><button class="btn" type="button" id="ln-cancel">Hủy</button><button class="btn primary" type="button" id="ln-save">${LM.isEdit ? "Lưu" : "Thêm"}</button></div>`);
@@ -2464,6 +2467,7 @@ function openLoanForm(l) {
       if (LM.method !== "end" && !LM.months) { $("#ln-err").textContent = "Nhập số tháng trả góp."; return; }
       if (LM.isEdit && LM.amount < loanPaid(LM)) { $("#ln-err").textContent = "Số tiền không được nhỏ hơn số gốc đã trả (" + fmt(loanPaid(LM)) + ")."; return; }
       const rec = { id: LM.id || "l-" + newId(), kind: LM.kind, person: LM.person, amount: LM.amount, date: LM.date, due: LM.method === "end" ? LM.due : addMonths(LM.date, LM.months), months: LM.method === "end" ? 0 : LM.months, rate: LM.rateType === "none" ? 0 : LM.rate, rateType: LM.rateType, method: LM.method, walletId: LM.walletId, note: LM.note, createdAt: LM.createdAt || Date.now(), payments: LM.payments || [] };
+      const nbl = $("#ln-nobud"); if (rec.kind === "borrow" && (nbl ? nbl.checked : LM.noBudget)) rec.noBudget = true;
       const wasEdit = LM.isEdit;
       if (wasEdit) { const i = loans().findIndex(x => x.id === rec.id); loans()[i] = rec; } else loans().push(rec);
       S.loanTab = rec.kind;
@@ -2474,6 +2478,7 @@ function openLoanForm(l) {
   draw();
 }
 function collectLoan() {
+  const nbl = $("#ln-nobud"); if (nbl) LM.noBudget = nbl.checked;
   const g = id => $(id);
   if (g("#ln-person")) LM.person = g("#ln-person").value.trim();
   if (g("#ln-amt")) LM.amount = parseAmount(g("#ln-amt").value);
@@ -2512,6 +2517,7 @@ function openLoanPay(id) {
     <label>${b ? "Trả từ ví" : "Nhận vào ví"}</label>
     <div class="chips scroll"><button type="button" class="chip" data-pw="" aria-pressed="${!l.walletId}">Không ghi vào ví</button>${S.settings.wallets.map(w => `<button type="button" class="chip" data-pw="${esc(w.id)}" aria-pressed="${(l.walletId || "") === w.id}">${esc(w.name)}</button>`).join("")}</div>
     <label>Ngày</label>${dateField("lp-date", todayStr())}
+    ${b ? `<label class="chk"><input type="checkbox" id="lp-nobud" ${l.noBudget ? "checked" : ""}><span>Không tính vào ngân sách tháng<small class="hint">Tiền gốc trả nợ vốn đã không tính vào ngân sách. Tích ô này để tiền lãi của khoản vay cũng không làm vượt ngân sách.</small></span></label>` : ""}
     <label for="lp-note">Ghi chú</label><input class="field" id="lp-note" maxlength="140" placeholder="Không bắt buộc">
     <div class="err" id="lp-err"></div>
     <div class="modal-actions"><span class="sp"></span><button class="btn" type="button" id="lp-cancel">Hủy</button><button class="btn primary" type="button" id="lp-save">Lưu</button></div>`);
@@ -2525,7 +2531,7 @@ function openLoanPay(id) {
     const pr = parseAmount($("#lp-amt").value), it = parseAmount($("#lp-int").value);
     if (!pr && !it) { $("#lp-err").textContent = "Nhập tiền gốc hoặc tiền lãi."; return; }
     if (pr > left) { $("#lp-err").textContent = "Tiền gốc vượt số còn lại (" + fmt(left) + ")."; return; }
-    (l.payments = l.payments || []).push({ id: "p-" + newId(), date: $("#lp-date").value || todayStr(), principal: pr, interest: it, walletId: wallet, note: $("#lp-note").value.trim(), createdAt: Date.now() });
+    (l.payments = l.payments || []).push({ id: "p-" + newId(), date: $("#lp-date").value || todayStr(), principal: pr, interest: it, walletId: wallet, note: $("#lp-note").value.trim(), createdAt: Date.now(), ...($("#lp-nobud")?.checked ? { noBudget: true } : {}) });
     saveSettings(); closeModal(); render();
     toast(loanLeft(l) <= 0 ? "Đã tất toán khoản vay với " + l.person : (b ? "Đã ghi trả nợ " : "Đã ghi thu nợ ") + fmt(pr + it));
   };
