@@ -1239,7 +1239,7 @@ function normalize(d) {
   s.loans = Array.isArray(s.loans) ? s.loans : [];
   ["expense", "income"].forEach(type => {
     const list = s.categories.filter(c => c.type === type);
-    list.forEach(c => { if (typeof c.color !== "number") { c.color = /khác/i.test(c.name) ? 0 : nextColor(list); needsMigrate = true; } if (!c.icon) { c.icon = guessIcon(c.name); needsMigrate = true; } if (c.icon === "milktea" && c.name === "Trà sữa") { c.name = "Nước uống"; needsMigrate = true; } });
+    list.forEach(c => { if (typeof c.color !== "number") { c.color = /khác/i.test(c.name) ? 0 : nextColor(list); needsMigrate = true; } if (!c.icon) { c.icon = guessIcon(c.name); needsMigrate = true; } if (c.icon === "milktea" && c.name === "Trà sữa") { c.name = "Nước uống"; needsMigrate = true; } if (c.icon === "food" && c.name === "Ăn uống") { c.name = "Ăn sáng"; needsMigrate = true; } });
   });
   return s;
 }
